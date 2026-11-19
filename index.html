@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Matt 個人減脂與高蛋白精準決策引擎 v3.3</title>
+  <title>Matt 個人減脂與高蛋白精準決策引擎 v3.4</title>
   <!-- 載入 Tailwind CSS 與 React 核心 (CDN 免安裝) -->
   <script src="https://cdn.tailwindcss.com"></script>
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
@@ -26,12 +26,40 @@
   <script type="text/babel">
     const { useState, useMemo, useEffect, useRef } = React;
 
-// --- 核心版本與專屬 Google Apps Script 雲端 API ---
-    const APP_VERSION = 'v3.3 (Google 試算表雲端同步版)';
-    const APP_DATE = new Date().toLocaleDateString('sv-SE'); // ✅ 讓全域 APP_DATE 永遠等於當天日期
+    // --- 核心版本與專屬 Google Apps Script 雲端 API ---
+    const APP_VERSION = 'v3.4 (雲端雙向同步＋體重曲線修正版)';
+    const getTodayISO = () => new Date().toLocaleDateString('sv-SE'); // YYYY-MM-DD
+    const getTodayMMDD = () => {
+      const iso = getTodayISO();
+      return iso.slice(5).replace('-', '/'); // MM/DD
+    };
+    const getTodayDayId = () => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date().getDay()];
+    const APP_DATE = getTodayISO();
     const GOAL_TITLE = '家中晨間空腹 70.0 kg';
     const STORAGE_KEY = 'matt_fatloss_engine_v3_state';
     const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbzMEdDcaWNfK1fAWtDp7mrtCGITinl224fbJWk0VRpb47uqn2ayq7P5xLQ4YWXYenFN/exec';
+
+    // 日期轉換工具：支援 YYYY-MM-DD 與 MM/DD 統一排序
+    const toSortableISO = (dateStr) => {
+      if (!dateStr) return '';
+      const s = String(dateStr).trim();
+      const isoMatch = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+      if (isoMatch) {
+        return `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}-${isoMatch[3].padStart(2, '0')}`;
+      }
+      const mdMatch = s.match(/^(\d{1,2})[\/\-](\d{1,2})$/);
+      if (mdMatch) {
+        const year = new Date().getFullYear();
+        return `${year}-${mdMatch[1].padStart(2, '0')}-${mdMatch[2].padStart(2, '0')}`;
+      }
+      return s;
+    };
+
+    const toDisplayMMDD = (dateStr) => {
+      const iso = toSortableISO(dateStr);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso.slice(5).replace('-', '/');
+      return String(dateStr || '');
+    };
 
     // --- Matt 專屬常備食物與飲品資料庫 ---
     const MATT_CORE_FOODS = [
@@ -70,30 +98,30 @@
       { date: '11/02', weight: 75.1, change: '−1.2 kg', note: '累計自 7/1 總減重 −6.1 kg' },
     ];
 
+    // 早期家中空腹基準點（試算表自 11/03 啟用，兩者將自動無縫合併）
     const INITIAL_HOME_WEIGHT_LOGS = [
-      { date: '10/17', weight: 75.0, change: '基準點', note: '減脂計畫啟動基準' },
-      { date: '10/31', weight: 74.6, change: '−0.4 kg', note: '首次進入 74 字頭' },
-      { date: '11/01', weight: 74.6, change: '0.0 kg', note: '持平' },
-      { date: '11/02', weight: 74.6, change: '0.0 kg', note: '連續三日鎖死 74.6 kg' },
-      { date: '11/03', weight: 74.2, change: '−0.4 kg', note: '今日突破！單日 −0.4 kg' },
+      { isoDate: '2026-10-17', date: '10/17', weight: 75.0, change: '基準點', note: '減脂計畫啟動基準' },
+      { isoDate: '2026-10-31', date: '10/31', weight: 74.6, change: '−0.4 kg', note: '首次進入 74 字頭' },
+      { isoDate: '2026-11-01', date: '11/01', weight: 74.6, change: '持平', note: '持平' },
+      { isoDate: '2026-11-02', date: '11/02', weight: 74.6, change: '持平', note: '連續三日鎖死 74.6 kg' },
     ];
 
     const MILESTONES = [
-      { id: '10/17', date: '10/17 (起點)', weight: 75.0 },
-      { id: '11/01', date: '11/01', weight: 74.6 },
-      { id: '11/03', date: '11/03 (今日)', weight: 74.2 },
-      { id: '11/08', date: '11/08', weight: 73.4 },
-      { id: '11/15', date: '11/15', weight: 72.9 },
-      { id: '11/22', date: '11/22', weight: 72.3 },
-      { id: '11/29', date: '11/29 (韓國行)', weight: 71.8 },
-      { id: '12/06', date: '12/06', weight: 71.2 },
-      { id: '12/13', date: '12/13', weight: 70.6 },
-      { id: '12/21', date: '12/21 (終點)', weight: 70.0 },
+      { id: '10/17', isoDate: '2026-10-17', date: '10/17 (起點)', weight: 75.0 },
+      { id: '11/01', isoDate: '2026-11-01', date: '11/01', weight: 74.6 },
+      { id: '11/03', isoDate: '2026-11-03', date: '11/03', weight: 74.2 },
+      { id: '11/08', isoDate: '2026-11-08', date: '11/08', weight: 73.4 },
+      { id: '11/15', isoDate: '2026-11-15', date: '11/15', weight: 72.9 },
+      { id: '11/22', isoDate: '2026-11-22', date: '11/22', weight: 72.3 },
+      { id: '11/29', isoDate: '2026-11-29', date: '11/29 (韓國行)', weight: 71.8 },
+      { id: '12/06', isoDate: '2026-12-06', date: '12/06', weight: 71.2 },
+      { id: '12/13', isoDate: '2026-12-13', date: '12/13', weight: 70.6 },
+      { id: '12/21', isoDate: '2026-12-21', date: '12/21 (終點)', weight: 70.0 },
     ];
 
     const DAYS_OF_WEEK = [
       { id: 'Mon', label: '週一', type: 'weekday', workoutTitle: '徒手＋彈力帶（全身 A）' },
-      { id: 'Tue', label: '週二', type: 'weekday', workoutTitle: '快走 40 分鐘 (今日 11/03)' },
+      { id: 'Tue', label: '週二', type: 'weekday', workoutTitle: '快走 40 分鐘' },
       { id: 'Wed', label: '週三', type: 'weekday', workoutTitle: '機械重訓（全身）' },
       { id: 'Thu', label: '週四', type: 'weekday', workoutTitle: '快走 40 分鐘' },
       { id: 'Fri', label: '週五', type: 'weekday', workoutTitle: '徒手＋彈力帶（全身 B）' },
@@ -155,9 +183,78 @@
       ]
     };
 
+    /** 合併早期基準與雲端/本機體重紀錄，自動排序並重算變化值 */
+    const mergeAndRecalcWeightLogs = (baseLogs, incomingLogs) => {
+      const map = new Map();
+      [...baseLogs, ...incomingLogs].forEach(item => {
+        const w = parseFloat(item.weight);
+        if (isNaN(w) || w <= 0) return;
+        const iso = item.isoDate || toSortableISO(item.date);
+        if (!iso) return;
+        map.set(iso, {
+          isoDate: iso,
+          date: toDisplayMMDD(iso),
+          weight: Number(w.toFixed(1)),
+          note: item.note || ''
+        });
+      });
+
+      const sorted = Array.from(map.values()).sort((a, b) => a.isoDate.localeCompare(b.isoDate));
+      return sorted.map((item, idx) => {
+        if (idx === 0) {
+          return { ...item, change: '基準點', note: item.note || '減脂計畫啟動基準' };
+        }
+        const diff = Number((item.weight - sorted[idx - 1].weight).toFixed(1));
+        const changeStr = diff === 0 ? '持平' : `${diff > 0 ? '+' : '−'}${Math.abs(diff).toFixed(1)} kg`;
+        const autoNote = item.note || (diff < 0 ? '創階段新低！' : diff === 0 ? '持平穩定' : '日常波動觀察');
+        return { ...item, change: changeStr, note: autoNote };
+      });
+    };
+
+    /** 依真實每日體重紀錄，自動對應至 MILESTONES 節點供曲線圖繪製 */
+    const buildMilestoneHistoryFromLogs = (logs, existingHistory = []) => {
+      if (!logs || logs.length === 0) return existingHistory;
+      const todayISO = getTodayISO();
+      const map = new Map();
+      existingHistory.forEach(h => map.set(h.id, h));
+
+      MILESTONES.forEach(m => {
+        // 先找完全同一天，若無則找該節點前後 2 天內最近的實測紀錄（且不超過今天）
+        if (m.isoDate > todayISO) return;
+        const mTime = new Date(m.isoDate).getTime();
+        let best = null;
+        let minDiffDays = Infinity;
+        logs.forEach(l => {
+          const lTime = new Date(l.isoDate).getTime();
+          if (isNaN(lTime)) return;
+          const diffDays = Math.abs(lTime - mTime) / 86400000;
+          if (diffDays <= 2 && diffDays < minDiffDays) {
+            minDiffDays = diffDays;
+            best = l;
+          }
+        });
+        if (best) {
+          map.set(m.id, {
+            id: m.id,
+            avgWeight: best.weight,
+            steps: 8000,
+            note: best.note || `實測 ${best.date}`
+          });
+        }
+      });
+
+      return Array.from(map.values());
+    };
+
+    const getDefaultMilestoneId = () => {
+      const todayISO = getTodayISO();
+      const upcoming = MILESTONES.find(m => m.isoDate >= todayISO);
+      return upcoming ? upcoming.id : MILESTONES[MILESTONES.length - 1].id;
+    };
+
     const DEFAULT_STATE = {
-      selectedDay: 'Tue',
-      selectedMilestone: '11/08',
+      selectedDay: getTodayDayId(),
+      selectedMilestone: getDefaultMilestoneId(),
       modeOverride: null,
       portionMultiplier: 1,
       edamameCount: 100,
@@ -165,15 +262,7 @@
         { id: 'sc1', name: '超商無糖豆漿 (450mL)', unit: '1 瓶 (自訂常用)', kcal: 147, p: 15.3, f: 7.2, c: 5.4, veg: 0 },
         { id: 'sc2', name: '烤地瓜 (中型)', unit: '1 顆 (自訂常用)', kcal: 140, p: 2.0, f: 0.3, c: 32.0, veg: 0 }
       ],
-      foodLogs: [
-        { id: 101, refId: 'md1', name: '大麥若葉青汁', unit: '1 包', kcal: 10, p: 0.8, f: 0.1, c: 1.5, veg: 0.3 },
-        { id: 102, refId: 'md2', name: '無糖黑咖啡', unit: '1 杯', kcal: 10, p: 0.5, f: 0, c: 2.0, veg: 0 },
-        { id: 103, refId: 'mp6', name: '茶葉蛋 (2顆組合)', unit: '2 顆', kcal: 145, p: 13.0, f: 9.5, c: 2.0, veg: 0 },
-        { id: 104, refId: 'mp1', name: '去皮雞胸肉（熟重）', unit: '1 個手掌大', kcal: 155, p: 31.0, f: 2.0, c: 0, veg: 0 },
-        { id: 105, refId: 'mp3', name: '高蛋白乳飲品（上友）', unit: '1 瓶 (300mL)', kcal: 148.8, p: 22.2, f: 2.8, c: 8.7, veg: 0 },
-        { id: 106, refId: 'mv1', name: '青花菜 ＋ 美生菜', unit: '各大半碗', kcal: 45, p: 3.5, f: 0.4, c: 7.5, veg: 1.5 },
-        { id: 107, refId: 'md3', name: '無糖玉米鬚茶', unit: '1 瓶', kcal: 0, p: 0, f: 0, c: 0, veg: 0 },
-      ],
+      foodLogs: [],
       waterMl: 2000,
       workoutLogs: {
         tu1: { weight: '', reps: '40', done: true },
@@ -187,17 +276,10 @@
       dailySteps: 7500,
       currentHomeWeight: 74.2,
       homeWeightLogs: INITIAL_HOME_WEIGHT_LOGS,
-      weeklyWeights: ['74.6', '74.2', '', '', '', '', ''],
       lastWeekAvg: '74.6',
-      weeklyWorkoutsDone: 3,
-      weeklyAvgSteps: 8200,
-      fatigueLevel: 2,
-      isTwoWeeksStuck: false,
-      isTravelWeek: false,
       weightHistory: [
         { id: '10/17', avgWeight: 75.0, steps: 7500, note: '減脂計畫啟動基準' },
         { id: '11/01', avgWeight: 74.6, steps: 8100, note: '進入 74 字頭' },
-        { id: '11/03', avgWeight: 74.2, steps: 8200, note: '破平台單日 −0.4kg' },
       ]
     };
 
@@ -208,7 +290,13 @@
         try {
           const raw = localStorage.getItem(STORAGE_KEY);
           if (!raw) return DEFAULT_STATE;
-          return { ...DEFAULT_STATE, ...JSON.parse(raw) };
+          const parsed = JSON.parse(raw);
+          return {
+            ...DEFAULT_STATE,
+            ...parsed,
+            selectedDay: getTodayDayId(),
+            selectedMilestone: getDefaultMilestoneId()
+          };
         } catch (e) {
           return DEFAULT_STATE;
         }
@@ -225,26 +313,21 @@
       const [edamameCount, setEdamameCount] = useState(initial.edamameCount || 100);
       const [showHandGuide, setShowHandGuide] = useState(false);
 
-      const [foodLogs, setFoodLogs] = useState(initial.foodLogs);
+      const [foodLogs, setFoodLogs] = useState(initial.foodLogs || []);
       const [savedCustomFoods, setSavedCustomFoods] = useState(initial.savedCustomFoods || DEFAULT_STATE.savedCustomFoods);
-      const [waterMl, setWaterMl] = useState(initial.waterMl);
+      const [waterMl, setWaterMl] = useState(initial.waterMl ?? 2000);
       const [customFood, setCustomFood] = useState({ name: '', kcal: '', p: '', f: '', c: '', veg: '0' });
       const [saveToPresetChecked, setSaveToPresetChecked] = useState(true);
 
       const [currentHomeWeight, setCurrentHomeWeight] = useState(initial.currentHomeWeight || 74.2);
-      const [homeWeightLogs, setHomeWeightLogs] = useState(initial.homeWeightLogs || INITIAL_HOME_WEIGHT_LOGS);
-      const [newWeightInput, setNewWeightInput] = useState({ date: '11/04', weight: '', note: '' });
-      const [weeklyWeights, setWeeklyWeights] = useState(initial.weeklyWeights);
-      const [lastWeekAvg, setLastWeekAvg] = useState(initial.lastWeekAvg);
-      const [weeklyWorkoutsDone, setWeeklyWorkoutsDone] = useState(initial.weeklyWorkoutsDone);
-      const [weeklyAvgSteps, setWeeklyAvgSteps] = useState(initial.weeklyAvgSteps);
-      const [fatigueLevel, setFatigueLevel] = useState(initial.fatigueLevel);
-      const [isTwoWeeksStuck, setIsTwoWeeksStuck] = useState(initial.isTwoWeeksStuck);
-      const [isTravelWeek, setIsTravelWeek] = useState(initial.isTravelWeek);
-      const [weightHistory, setWeightHistory] = useState(initial.weightHistory);
+      const [homeWeightLogs, setHomeWeightLogs] = useState(() =>
+        mergeAndRecalcWeightLogs(INITIAL_HOME_WEIGHT_LOGS, initial.homeWeightLogs || [])
+      );
+      const [newWeightInput, setNewWeightInput] = useState({ date: getTodayMMDD(), weight: '', note: '' });
+      const [weightHistory, setWeightHistory] = useState(initial.weightHistory || DEFAULT_STATE.weightHistory);
 
-      const [workoutLogs, setWorkoutLogs] = useState(initial.workoutLogs);
-      const [dailySteps, setDailySteps] = useState(initial.dailySteps);
+      const [workoutLogs, setWorkoutLogs] = useState(initial.workoutLogs || DEFAULT_STATE.workoutLogs);
+      const [dailySteps, setDailySteps] = useState(initial.dailySteps ?? 7500);
 
       const [exportFormat, setExportFormat] = useState('txt');
       const [copied, setCopied] = useState(false);
@@ -252,20 +335,17 @@
       const [cloudStatus, setCloudStatus] = useState('雲端連線就緒');
       const [isSyncing, setIsSyncing] = useState(false);
       const [cloudHistoryList, setCloudHistoryList] = useState([]);
-      const [syncCodeInput, setSyncCodeInput] = useState('');
       const [lastSavedTime, setLastSavedTime] = useState('已同步');
-      const [confirmReset, setConfirmReset] = useState(false);
+      const [hasAutoLoadedToday, setHasAutoLoadedToday] = useState(false);
 
       const currentFullState = useMemo(() => ({
         selectedDay, selectedMilestone, modeOverride, portionMultiplier, edamameCount,
         savedCustomFoods, foodLogs, waterMl, workoutLogs, dailySteps, currentHomeWeight,
-        homeWeightLogs, weeklyWeights, lastWeekAvg, weeklyWorkoutsDone, weeklyAvgSteps,
-        fatigueLevel, isTwoWeeksStuck, isTravelWeek, weightHistory
+        homeWeightLogs, weightHistory
       }), [
         selectedDay, selectedMilestone, modeOverride, portionMultiplier, edamameCount,
         savedCustomFoods, foodLogs, waterMl, workoutLogs, dailySteps, currentHomeWeight,
-        homeWeightLogs, weeklyWeights, lastWeekAvg, weeklyWorkoutsDone, weeklyAvgSteps,
-        fatigueLevel, isTwoWeeksStuck, isTravelWeek, weightHistory
+        homeWeightLogs, weightHistory
       ]);
 
       // 本機自動暫存
@@ -279,20 +359,80 @@
         }
       }, [currentFullState]);
 
-      // --- 核心：Google Apps Script 雲端自動讀取 ---
-      const fetchFromGoogleSheet = async () => {
+      // 載入指定雲端列的飲食清單至今日畫面
+      const loadFoodsFromCloudRow = (row, silent = false) => {
+        if (!row) return;
+        try {
+          const parsed = typeof row.foodsJson === 'string' ? JSON.parse(row.foodsJson) : row.foodsJson;
+          if (Array.isArray(parsed)) {
+            const normalized = parsed.map((f, idx) => ({
+              id: Date.now() + idx + Math.random(),
+              name: f.name || '未命名品項',
+              kcal: Number(f.kcal) || 0,
+              p: Number(f.p) || 0,
+              c: Number(f.c) || 0,
+              f: Number(f.f) || 0,
+              veg: Number(f.veg) || 0,
+              mult: 1
+            }));
+            setFoodLogs(normalized);
+            if (row.steps && !isNaN(Number(row.steps))) {
+              setDailySteps(Number(row.steps));
+            }
+            if (!silent) {
+              setDownloadedNotice(`✅ 已載入 ${row.date} 飲食 (${normalized.length} 筆)`);
+              setTimeout(() => setDownloadedNotice(''), 2500);
+            }
+          }
+        } catch (e) {
+          if (!silent) alert('該筆紀錄的飲食 JSON 格式無法解析');
+        }
+      };
+
+      // --- 核心：Google Apps Script 雲端自動讀取與完整同步 ---
+      const fetchFromGoogleSheet = async (isInitialLoad = false) => {
         try {
           setCloudStatus('正在從試算表讀取...');
           const res = await fetch(GAS_API_URL);
           const data = await res.json();
           if (Array.isArray(data) && data.length > 0) {
             setCloudHistoryList(data);
-            const latest = data[data.length - 1];
-            if (latest.weight && !isNaN(parseFloat(latest.weight))) {
-              const cloudWeight = parseFloat(latest.weight);
-              setCurrentHomeWeight(cloudWeight);
+
+            // 1. 轉換並合併雲端每日體重至「家中晨間空腹體重表」（保留早期基準與本機紀錄）
+            const cloudWeightEntries = data
+              .filter(r => r.date && r.weight !== '' && !isNaN(parseFloat(r.weight)))
+              .map(r => ({
+                isoDate: toSortableISO(r.date),
+                date: toDisplayMMDD(r.date),
+                weight: parseFloat(r.weight),
+                note: `雲端同步 (${r.kcal || 0} kcal / P:${r.protein || 0}g)`
+              }));
+
+            setHomeWeightLogs(prevLogs => {
+              const merged = mergeAndRecalcWeightLogs(
+                INITIAL_HOME_WEIGHT_LOGS,
+                [...prevLogs, ...cloudWeightEntries]
+              );
+              // 2. 更新最新空腹體重
+              if (merged.length > 0) {
+                setCurrentHomeWeight(merged[merged.length - 1].weight);
+              }
+              // 3. 自動重建里程碑曲線點位
+              setWeightHistory(prevHist => buildMilestoneHistoryFromLogs(merged, prevHist));
+              return merged;
+            });
+
+            // 4. 若今日在雲端已有紀錄，且本機尚未有今日飲食，自動還原今日飲食與步數
+            const todayISO = getTodayISO();
+            const todayRow = data.find(r => toSortableISO(r.date) === todayISO);
+            if (todayRow && isInitialLoad && !hasAutoLoadedToday) {
+              setHasAutoLoadedToday(true);
+              if (foodLogs.length === 0) {
+                loadFoodsFromCloudRow(todayRow, true);
+              }
             }
-            setCloudStatus(`已同步雲端 (${data.length} 筆歷史)`);
+
+            setCloudStatus(`已同步雲端 (${data.length} 天紀錄)`);
           } else {
             setCloudStatus('試算表尚無歷史資料');
           }
@@ -302,23 +442,32 @@
       };
 
       useEffect(() => {
-        fetchFromGoogleSheet();
+        fetchFromGoogleSheet(true);
       }, []);
 
-// --- 核心：一鍵同步推播至 Google 試算表 ---
-      const pushToGoogleSheet = async () => {
+      // --- 核心：一鍵同步推播至 Google 試算表（支援指定日期與體重覆寫） ---
+      const pushToGoogleSheet = async (overrideParams = {}) => {
         setIsSyncing(true);
         setCloudStatus('正在上傳雲端試算表...');
-        const todayStr = new Date().toLocaleDateString('sv-SE'); // ✅ 自動產出當天本地 "YYYY-MM-DD"
+        const targetDate = overrideParams.date || getTodayISO();
+        const targetWeight = overrideParams.weight !== undefined ? overrideParams.weight : currentHomeWeight;
+
         const payload = {
-          date: todayStr, // ✅ 改用動態日期
-          weight: currentHomeWeight,
-          kcal: totals.kcal.toFixed(1),
-          protein: totals.p.toFixed(1),
-          carbs: totals.c.toFixed(1),
-          fat: totals.f.toFixed(1),
-          steps: dailySteps,
-          foodLogs: foodLogs.map(f => ({ name: f.name, kcal: f.kcal, p: f.p, c: f.c || 0, f: f.f || 0 }))
+          date: targetDate,
+          weight: targetWeight,
+          kcal: Number(totals.kcal.toFixed(1)),
+          protein: Number(totals.p.toFixed(1)),
+          carbs: Number(totals.c.toFixed(1)),
+          fat: Number(totals.f.toFixed(1)),
+          steps: Number(dailySteps) || 0,
+          foodLogs: foodLogs.map(f => ({
+            name: f.name,
+            kcal: f.kcal,
+            p: f.p,
+            c: f.c || 0,
+            f: f.f || 0,
+            veg: f.veg || 0
+          }))
         };
 
         try {
@@ -328,12 +477,12 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
           });
-          setCloudStatus('✅ 已成功記錄進 Google 試算表！');
-          setDownloadedNotice('✅ 試算表已更新！');
+          setCloudStatus(`✅ 已同步 ${targetDate} 至試算表！`);
+          setDownloadedNotice(`✅ 試算表 (${targetDate}) 已更新！`);
           setTimeout(() => {
-            fetchFromGoogleSheet();
+            fetchFromGoogleSheet(false);
             setDownloadedNotice('');
-          }, 2000);
+          }, 1800);
         } catch (err) {
           setCloudStatus('上傳逾時，已轉存本機');
         } finally {
@@ -343,33 +492,19 @@
 
       const applyImportedState = (parsed) => {
         if (!parsed || typeof parsed !== 'object') return;
-        if (parsed.selectedDay) setSelectedDay(parsed.selectedDay);
-        if (parsed.selectedMilestone) setSelectedMilestone(parsed.selectedMilestone);
         if (parsed.savedCustomFoods) setSavedCustomFoods(parsed.savedCustomFoods);
         if (parsed.foodLogs) setFoodLogs(parsed.foodLogs);
         if (typeof parsed.waterMl === 'number') setWaterMl(parsed.waterMl);
         if (parsed.workoutLogs) setWorkoutLogs(parsed.workoutLogs);
         if (typeof parsed.dailySteps === 'number') setDailySteps(parsed.dailySteps);
         if (typeof parsed.currentHomeWeight === 'number') setCurrentHomeWeight(parsed.currentHomeWeight);
-        if (parsed.homeWeightLogs) setHomeWeightLogs(parsed.homeWeightLogs);
-        if (parsed.weightHistory) setWeightHistory(parsed.weightHistory);
+        if (parsed.homeWeightLogs) {
+          const merged = mergeAndRecalcWeightLogs(INITIAL_HOME_WEIGHT_LOGS, parsed.homeWeightLogs);
+          setHomeWeightLogs(merged);
+          setWeightHistory(prev => buildMilestoneHistoryFromLogs(merged, parsed.weightHistory || prev));
+        }
         setDownloadedNotice('✅ 跨裝置進度已成功載入！');
         setTimeout(() => setDownloadedNotice(''), 3000);
-      };
-
-      const exportBackupJsonFile = () => {
-        const jsonStr = JSON.stringify(currentFullState, null, 2);
-        const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `Matt_減脂跨裝置進度檔_${APP_DATE}.json`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
-        setDownloadedNotice('已下載 .JSON 進度檔');
-        setTimeout(() => setDownloadedNotice(''), 2500);
       };
 
       const handleImportJsonFile = (e) => {
@@ -378,8 +513,7 @@
         const reader = new FileReader();
         reader.onload = (evt) => {
           try {
-            const parsed = JSON.parse(evt.target.result);
-            applyImportedState(parsed);
+            applyImportedState(JSON.parse(evt.target.result));
           } catch (err) {
             alert('檔案格式錯誤，請確認選擇的是 .json 進度備份檔！');
           }
@@ -388,18 +522,7 @@
         e.target.value = '';
       };
 
-      const handleResetAll = () => {
-        if (!confirmReset) {
-          setConfirmReset(true);
-          setTimeout(() => setConfirmReset(false), 3500);
-          return;
-        }
-        localStorage.removeItem(STORAGE_KEY);
-        applyImportedState(DEFAULT_STATE);
-        setConfirmReset(false);
-      };
-
-      const currentDayObj = DAYS_OF_WEEK.find(d => d.id === selectedDay) || DAYS_OF_WEEK[1];
+      const currentDayObj = DAYS_OF_WEEK.find(d => d.id === selectedDay) || DAYS_OF_WEEK[0];
       const activeMode = modeOverride || currentDayObj.type;
       const isWeekday = activeMode === 'weekday';
 
@@ -466,7 +589,7 @@
           }
         } else {
           if (pDiff > 6) {
-            actions.push(`🎯 蛋白質尚缺 ${pDiff.toFixed(1)}g（熱量尚餘 ${kcalDiff} kcal）：建議補充「去皮雞胸肉 ${chickenNeeded} 份」或「大豆分離蛋白 ${soyProteinNeeded} 匙」或「上友高蛋白乳 ${shangYouNeeded} 瓶」（若吃純毛豆仁約需 ${edamameGramsOrCount} 顆）。`);
+            actions.push(`🎯 蛋白質尚缺 ${pDiff.toFixed(1)}g（熱量尚餘 ${kcalDiff} kcal）：建議補充「去皮雞胸肉 ${chickenNeeded} 份」或「大豆分離蛋白 ${soyProteinNeeded} 匙」或「上友高蛋白乳 ${shangYouNeeded} 瓶」。`);
           } else {
             actions.push(`✅ 今日蛋白質已達標 (${totals.p.toFixed(1)}g)！`);
             if (kcalDiff > 120) {
@@ -587,32 +710,46 @@
       const deleteSavedCustomFood = (id) => setSavedCustomFoods(prev => prev.filter(item => item.id !== id));
       const removeFood = (id) => setFoodLogs(prev => prev.filter(item => item.id !== id));
 
+      // 新增空腹體重：同時更新本機表格、曲線圖，並自動同步至 Google 試算表
       const handleAddHomeWeightLog = (e) => {
         e.preventDefault();
         const w = parseFloat(newWeightInput.weight);
         if (!newWeightInput.date || isNaN(w) || w <= 0) return;
-        const prevW = homeWeightLogs.length > 0 ? homeWeightLogs[homeWeightLogs.length - 1].weight : 75.0;
-        const diff = w - prevW;
-        const diffStr = diff === 0 ? '持平' : `${diff > 0 ? '+' : '−'}${Math.abs(diff).toFixed(1)} kg`;
 
-        const updated = [
-          ...homeWeightLogs,
-          { date: newWeightInput.date, weight: w, change: diffStr, note: newWeightInput.note || (w < prevW ? '持續突破新低！' : '日常波動觀察') }
-        ];
-        setHomeWeightLogs(updated);
-        setCurrentHomeWeight(w);
-        setNewWeightInput({ date: '', weight: '', note: '' });
+        const isoDate = toSortableISO(newWeightInput.date);
+        const newEntry = {
+          isoDate,
+          date: toDisplayMMDD(isoDate),
+          weight: w,
+          note: newWeightInput.note || ''
+        };
+
+        const merged = mergeAndRecalcWeightLogs(INITIAL_HOME_WEIGHT_LOGS, [...homeWeightLogs, newEntry]);
+        setHomeWeightLogs(merged);
+        setCurrentHomeWeight(merged[merged.length - 1].weight);
+        setWeightHistory(prev => buildMilestoneHistoryFromLogs(merged, prev));
+        setNewWeightInput({ date: getTodayMMDD(), weight: '', note: '' });
+
+        // 同步寫入試算表
+        pushToGoogleSheet({ date: isoDate, weight: w });
       };
 
+      // --- 修正：真實計算「最近 7 筆週均體重」與動態減脂進度 ---
       const weeklyStats = useMemo(() => {
-        const validWeights = weeklyWeights.map(w => parseFloat(w)).filter(w => !isNaN(w) && w > 0);
-        const currentAvg = validWeights.length > 0 ? (validWeights.reduce((a, b) => a + b, 0) / validWeights.length) : currentHomeWeight;
-        const prevAvg = parseFloat(lastWeekAvg) || 74.6;
-        const diff = currentAvg - prevAvg;
-        const lossAmount = prevAvg - currentAvg;
+        const recent7 = homeWeightLogs.slice(-7);
+        const prev7 = homeWeightLogs.slice(-14, -7);
 
-        const milestoneObj = MILESTONES.find(m => m.id === selectedMilestone) || MILESTONES[3];
-        const distToMilestone = currentAvg - milestoneObj.weight;
+        const currentAvg = recent7.length > 0
+          ? recent7.reduce((sum, item) => sum + item.weight, 0) / recent7.length
+          : currentHomeWeight;
+
+        const prevAvg = prev7.length > 0
+          ? prev7.reduce((sum, item) => sum + item.weight, 0) / prev7.length
+          : (homeWeightLogs.length > 0 ? homeWeightLogs[0].weight : 75.0);
+
+        const diff = currentAvg - prevAvg;
+        const milestoneObj = MILESTONES.find(m => m.id === selectedMilestone) || MILESTONES[MILESTONES.length - 1];
+        const distToMilestone = currentHomeWeight - milestoneObj.weight;
 
         const startHomeWeight = 75.0;
         const targetHomeWeight = 70.0;
@@ -622,24 +759,32 @@
         const progressPct = Math.min(100, Math.max(0, (lostSoFar / totalToLose) * 100));
         const totalLostSinceJuly = (81.2 - currentHomeWeight).toFixed(1);
 
-        let decisionTitle = '🔥 突破 74.6 kg 鎖死平台！11/03 創下 74.2 kg 新低';
-        let decisionDetail = `下一步：今日單日下降 −0.4 kg 正式突破連續三日 74.6 kg 平台，距離終極目標「家中空腹 70.0 kg」僅剩 ${remainingToGoal.toFixed(1)} kg！請維持「去皮雞胸肉/大豆蛋白 + 青花菜 + 玉米鬚茶」高鉀高蛋白組合，穩步推進至 11/08 節點 (73.4 kg)。`;
+        const latestLog = homeWeightLogs[homeWeightLogs.length - 1];
+        const latestDateLabel = latestLog ? latestLog.date : getTodayMMDD();
+
+        let decisionTitle = `📊 最新空腹 ${currentHomeWeight.toFixed(1)} kg（近 7 筆均重 ${currentAvg.toFixed(2)} kg）`;
+        let decisionDetail = diff <= -0.2
+          ? `近 7 筆均重較前期下降 ${Math.abs(diff).toFixed(2)} kg，節奏極佳！距離終極目標 70.0 kg 尚差 ${remainingToGoal.toFixed(1)} kg，朝下一節點 ${milestoneObj.id} (${milestoneObj.weight.toFixed(1)} kg) 穩步推進。`
+          : `近 7 筆均重變動 ${diff >= 0 ? '+' : ''}${diff.toFixed(2)} kg，距離 70.0 kg 尚差 ${remainingToGoal.toFixed(1)} kg。建議維持高蛋白、高鉀排鈉與每日 ≥ 8,000 步。`;
 
         return {
+          recent7,
           currentAvg: currentAvg.toFixed(2),
+          prevAvg: prevAvg.toFixed(2),
           diff: diff.toFixed(2),
-          lossAmount: lossAmount.toFixed(2),
           milestoneTarget: milestoneObj.weight,
           distToMilestone: distToMilestone.toFixed(2),
           lostSoFar: lostSoFar.toFixed(1),
           remainingToGoal: remainingToGoal.toFixed(1),
           progressPct: progressPct.toFixed(0),
           totalLostSinceJuly,
+          latestDateLabel,
           decisionTitle,
           decisionDetail
         };
-      }, [weeklyWeights, lastWeekAvg, selectedMilestone, currentHomeWeight]);
+      }, [homeWeightLogs, selectedMilestone, currentHomeWeight]);
 
+      // 修正：手動更新節點時，直接寫入真實「近 7 筆均重」（或最新空腹體重）
       const saveCurrentWeekToHistory = () => {
         const avgNum = parseFloat(weeklyStats.currentAvg);
         if (!avgNum || isNaN(avgNum)) return;
@@ -647,9 +792,9 @@
           const exists = prev.findIndex(item => item.id === selectedMilestone);
           const newEntry = {
             id: selectedMilestone,
-            avgWeight: avgNum,
-            steps: weeklyAvgSteps,
-            note: `${weeklyStats.diff > 0 ? '+' : ''}${weeklyStats.diff}kg`
+            avgWeight: Number(avgNum.toFixed(1)),
+            steps: dailySteps,
+            note: `均重 ${weeklyStats.currentAvg}kg`
           };
           if (exists >= 0) {
             const updated = [...prev];
@@ -658,6 +803,8 @@
           }
           return [...prev, newEntry];
         });
+        setDownloadedNotice(`✅ 已更新 ${selectedMilestone} 節點為 ${avgNum.toFixed(1)} kg`);
+        setTimeout(() => setDownloadedNotice(''), 2500);
       };
 
       const updateWorkoutLog = (id, field, value) => {
@@ -682,7 +829,7 @@
 【Matt 減脂執行日報】版本 ${APP_VERSION} ｜ 日期 ${APP_DATE} (${currentDayObj.label})
 ==================================================
 🎯 終極目標：${GOAL_TITLE}
-🏠 目前空腹：${currentHomeWeight.toFixed(1)} kg (距離目標尚差 ${weeklyStats.remainingToGoal} kg / 進度 ${weeklyStats.progressPct}%)
+🏠 目前空腹：${currentHomeWeight.toFixed(1)} kg (近 7 筆均重 ${weeklyStats.currentAvg} kg / 進度 ${weeklyStats.progressPct}%)
 🏢 累計戰果：自 07/01 (81.2 kg) 累計總減重 −${weeklyStats.totalLostSinceJuly} kg
 
 --------------------------------------------------
@@ -714,7 +861,7 @@ ${weeklyStats.decisionTitle}：${weeklyStats.decisionDetail}
 
         const mdFoodList = foodLogs.map(f => `- **${f.name}**: ${f.kcal} kcal (P:${f.p}g / F:${f.f || 0}g / 醣C:${f.c || 0}g)`).join('\n');
         const mdContent = `### 📊 Matt 減脂執行日報 (${APP_DATE}｜${currentDayObj.label}｜${APP_VERSION})
-- **終極目標**：${GOAL_TITLE}（目前家中空腹：**${currentHomeWeight.toFixed(1)} kg**，尚差 **${weeklyStats.remainingToGoal} kg**，自 7/1 累計減重 **−${weeklyStats.totalLostSinceJuly} kg**）
+- **終極目標**：${GOAL_TITLE}（最新空腹：**${currentHomeWeight.toFixed(1)} kg**，近 7 筆均重：**${weeklyStats.currentAvg} kg**，尚差 **${weeklyStats.remainingToGoal} kg**）
 
 | 項目 | 今日攝取 | 目標範圍 (${targets.label}) | 狀態 |
 | :--- | :--- | :--- | :--- |
@@ -802,7 +949,7 @@ ${mdFoodList || '- 尚無紀錄'}
         MILESTONES.forEach((m, i) => {
           const rec = weightHistory.find(h => h.id === m.id);
           if (rec && !isNaN(rec.avgWeight)) {
-            actualPoints.push({ id: m.id, weight: rec.avgWeight, x: getX(i), y: getY(rec.avgWeight) });
+            actualPoints.push({ id: m.id, weight: Number(rec.avgWeight), x: getX(i), y: getY(Number(rec.avgWeight)) });
           }
         });
 
@@ -854,6 +1001,8 @@ ${mdFoodList || '- 尚無紀錄'}
                     <span>｜</span>
                     <span>🏠 空腹：<strong className="text-cyan-300">{currentHomeWeight.toFixed(1)} kg</strong></span>
                     <span>｜</span>
+                    <span>📊 近7筆均重：<strong className="text-emerald-300">{weeklyStats.currentAvg} kg</strong></span>
+                    <span>｜</span>
                     <span>🏢 累計：<strong className="text-amber-300">−{weeklyStats.totalLostSinceJuly} kg</strong></span>
                   </p>
                 </div>
@@ -876,7 +1025,7 @@ ${mdFoodList || '- 尚無紀錄'}
                 </div>
 
                 <button
-                  onClick={pushToGoogleSheet}
+                  onClick={() => pushToGoogleSheet()}
                   disabled={isSyncing}
                   className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg font-bold text-xs shadow-sm transition-all ${
                     isSyncing ? 'bg-slate-700 text-slate-400' : 'bg-emerald-600 hover:bg-emerald-500 text-white'
@@ -886,7 +1035,7 @@ ${mdFoodList || '- 尚無紀錄'}
                 </button>
 
                 <button
-                  onClick={fetchFromGoogleSheet}
+                  onClick={() => fetchFromGoogleSheet(false)}
                   className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs"
                   title="手動重新自試算表抓取歷史"
                 >
@@ -1282,7 +1431,7 @@ ${mdFoodList || '- 尚無紀錄'}
                 <div className="lg:col-span-5 space-y-4">
                   <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5 space-y-4">
                     <div className="flex items-center justify-between">
-                      <h2 className="text-base font-bold text-white">📊 今日攝取即時監控</h2>
+                      <h2 className="text-base font-bold text-white">📊 今日攝取即時監控 ({APP_DATE})</h2>
                       <button onClick={() => setFoodLogs([])} className="text-xs text-slate-400 hover:text-rose-400">
                         清空今日
                       </button>
@@ -1346,14 +1495,26 @@ ${mdFoodList || '- 尚無紀錄'}
                       </tbody>
                     </table>
 
-                    <div className="pt-3 border-t border-slate-800 flex items-center justify-between">
-                      <span className="text-xs text-slate-300">
-                        💧 飲水：<strong className="font-mono text-sm text-cyan-300">{waterMl}</strong> mL
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <button onClick={() => setWaterMl(Math.max(0, waterMl - 300))} className="px-2 py-1 rounded bg-slate-800 text-xs font-mono">-300</button>
-                        <button onClick={() => setWaterMl(waterMl + 300)} className="px-2 py-1 rounded bg-cyan-600/30 text-cyan-200 border border-cyan-500/40 text-xs font-mono">+300</button>
-                        <button onClick={() => setWaterMl(waterMl + 500)} className="px-2 py-1 rounded bg-cyan-600/30 text-cyan-200 border border-cyan-500/40 text-xs font-mono">+500</button>
+                    <div className="pt-3 border-t border-slate-800 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-slate-300">
+                          💧 飲水：<strong className="font-mono text-sm text-cyan-300">{waterMl}</strong> mL
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button onClick={() => setWaterMl(Math.max(0, waterMl - 300))} className="px-2 py-1 rounded bg-slate-800 text-xs font-mono">-300</button>
+                          <button onClick={() => setWaterMl(waterMl + 300)} className="px-2 py-1 rounded bg-cyan-600/30 text-cyan-200 border border-cyan-500/40 text-xs font-mono">+300</button>
+                          <button onClick={() => setWaterMl(waterMl + 500)} className="px-2 py-1 rounded bg-cyan-600/30 text-cyan-200 border border-cyan-500/40 text-xs font-mono">+500</button>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-slate-300">👟 今日步數：</span>
+                        <input
+                          type="number"
+                          step="100"
+                          value={dailySteps}
+                          onChange={e => setDailySteps(Number(e.target.value) || 0)}
+                          className="w-28 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 text-right font-mono text-xs text-emerald-300"
+                        />
                       </div>
                     </div>
                   </div>
@@ -1394,7 +1555,9 @@ ${mdFoodList || '- 尚無紀錄'}
                   <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
                     <h3 className="text-xs font-mono text-slate-400 mb-2">今日已入帳明細 ({foodLogs.length} 筆)</h3>
                     <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
-                      {foodLogs.map(item => (
+                      {foodLogs.length === 0 ? (
+                        <div className="text-xs text-slate-500 py-4 text-center">尚無紀錄，可由左側快選或至 Tab 4 載入雲端歷史</div>
+                      ) : foodLogs.map(item => (
                         <div key={item.id} className="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs">
                           <div>
                             <div className="text-slate-100 font-medium">{item.name}</div>
@@ -1416,9 +1579,11 @@ ${mdFoodList || '- 尚無紀錄'}
               <div className="space-y-5">
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div className="bg-slate-900 border border-emerald-500/40 rounded-xl p-4">
-                    <div className="text-xs font-mono text-emerald-400">🏠 家中秤量（晨間空腹最新）</div>
+                    <div className="text-xs font-mono text-emerald-400">🏠 家中秤量（最新 {weeklyStats.latestDateLabel}）</div>
                     <div className="text-3xl font-mono font-bold text-white mt-1">{currentHomeWeight.toFixed(1)} kg</div>
-                    <div className="text-xs text-slate-300 mt-1">打破 10/31–11/02 鎖死 74.6 kg 平台，單日 −0.4 kg！</div>
+                    <div className="text-xs text-slate-300 mt-1">
+                      近 7 筆均重 <strong className="text-emerald-300">{weeklyStats.currentAvg} kg</strong>（較前期 {Number(weeklyStats.diff) > 0 ? '+' : ''}{weeklyStats.diff} kg）
+                    </div>
                   </div>
                   <div className="bg-slate-900 border border-cyan-500/40 rounded-xl p-4">
                     <div className="text-xs font-mono text-cyan-400">🎯 距離「家中空腹 70.0 kg」目標</div>
@@ -1432,12 +1597,36 @@ ${mdFoodList || '- 尚無紀錄'}
                   </div>
                 </div>
 
+                {/* 最近 7 筆每週體重追蹤卡 */}
+                <div className="bg-slate-900 border border-emerald-500/30 rounded-xl p-4 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <h3 className="text-sm sm:text-base font-bold text-white">📅 最近 7 筆空腹體重自動追蹤（與試算表同步）</h3>
+                    <div className="text-xs font-mono text-emerald-300">
+                      本週均重：{weeklyStats.currentAvg} kg ｜ 前期均重：{weeklyStats.prevAvg} kg
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-7 gap-2">
+                    {weeklyStats.recent7.map((item, idx) => (
+                      <div key={idx} className="bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-center font-mono">
+                        <div className="text-[11px] text-slate-400">{item.date}</div>
+                        <div className="text-base font-bold text-white mt-0.5">{item.weight.toFixed(1)}</div>
+                        <div className={`text-[10px] mt-0.5 ${item.change.includes('−') ? 'text-emerald-400' : item.change.includes('+') ? 'text-rose-400' : 'text-slate-500'}`}>
+                          {item.change}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                   <div className="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
-                    <h3 className="text-base font-bold text-white">🏠 家中晨間空腹體重紀錄</h3>
-                    <div className="overflow-x-auto">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-base font-bold text-white">🏠 家中晨間空腹體重紀錄 ({homeWeightLogs.length} 筆)</h3>
+                      <span className="text-[11px] font-mono text-slate-400">已合併早期基準＋試算表</span>
+                    </div>
+                    <div className="overflow-x-auto max-h-72 overflow-y-auto">
                       <table className="w-full text-left border-collapse text-xs font-mono">
-                        <thead>
+                        <thead className="sticky top-0 bg-slate-900">
                           <tr className="border-b border-slate-800 text-slate-400">
                             <th className="py-2 px-2">日期</th>
                             <th className="py-2 px-2">空腹體重</th>
@@ -1446,11 +1635,11 @@ ${mdFoodList || '- 尚無紀錄'}
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-800/60">
-                          {homeWeightLogs.map((row, idx) => (
-                            <tr key={idx} className={idx === homeWeightLogs.length - 1 ? 'bg-emerald-950/30 text-emerald-200 font-bold' : ''}>
+                          {[...homeWeightLogs].reverse().map((row, idx) => (
+                            <tr key={row.isoDate || idx} className={idx === 0 ? 'bg-emerald-950/30 text-emerald-200 font-bold' : ''}>
                               <td className="py-2 px-2">{row.date}</td>
                               <td className="py-2 px-2 text-sm">{Number(row.weight).toFixed(1)} kg</td>
-                              <td className="py-2 px-2 text-emerald-400">{row.change}</td>
+                              <td className={`py-2 px-2 ${row.change.includes('+') ? 'text-rose-400' : 'text-emerald-400'}`}>{row.change}</td>
                               <td className="py-2 px-2 font-sans text-slate-300">{row.note}</td>
                             </tr>
                           ))}
@@ -1461,7 +1650,7 @@ ${mdFoodList || '- 尚無紀錄'}
                     <form onSubmit={handleAddHomeWeightLog} className="pt-3 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-4 gap-2">
                       <input
                         type="text"
-                        placeholder="日期 (例 11/04)"
+                        placeholder={`日期 (例 ${getTodayMMDD()})`}
                         value={newWeightInput.date}
                         onChange={e => setNewWeightInput({ ...newWeightInput, date: e.target.value })}
                         className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs font-mono text-white"
@@ -1482,7 +1671,7 @@ ${mdFoodList || '- 尚無紀錄'}
                         className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white"
                       />
                       <button type="submit" className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg px-3 py-2 text-xs">
-                        ＋ 新增空腹體重
+                        ＋ 新增並同步試算表
                       </button>
                     </form>
                   </div>
@@ -1526,8 +1715,8 @@ ${mdFoodList || '- 尚無紀錄'}
                           <option key={m.id} value={m.id}>{m.date}: {m.weight.toFixed(1)}kg</option>
                         ))}
                       </select>
-                      <button onClick={saveCurrentWeekToHistory} className="px-3 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">
-                        更新節點
+                      <button onClick={saveCurrentWeekToHistory} className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">
+                        寫入本週均重 ({weeklyStats.currentAvg}kg)
                       </button>
                     </div>
                   </div>
@@ -1655,65 +1844,70 @@ ${mdFoodList || '- 尚無紀錄'}
             {/* TAB 4: Google 試算表雲端同步中心 */}
             {activeTab === 'export' && (
               <div className="space-y-5">
-                {/* 雲端試算表狀態卡 */}
                 <div className="bg-slate-900 border border-emerald-500/40 rounded-xl p-5 space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
                     <div>
                       <h2 className="text-base font-bold text-white flex items-center gap-2">
-                        ☁️ Google 試算表自動同步與歷史做表中心
+                        ☁️ Google 試算表自動同步與歷史中心（同日覆寫版）
                       </h2>
                       <p className="text-xs text-slate-300 mt-1">
-                        已綁定你的專屬 Google Apps Script API。在手機或電腦點擊「同步至試算表」，今日數據即刻寫入試算表下一列。
+                        同一天多次同步會自動更新該日紀錄不重複洗版；可點擊右側「載入飲食」還原任何一天的明細。
                       </p>
                     </div>
                     <button
-                      onClick={pushToGoogleSheet}
+                      onClick={() => pushToGoogleSheet()}
                       disabled={isSyncing}
                       className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm shadow-md"
                     >
-                      {isSyncing ? '正在傳送至 Google 試算表...' : '☁️ 立即同步至 Google 試算表'}
+                      {isSyncing ? '正在傳送至 Google 試算表...' : '☁️ 立即同步今日至試算表'}
                     </button>
                   </div>
 
-                  {/* 試算表歷史即時清單 */}
                   <div>
                     <div className="flex items-center justify-between mb-2">
                       <span className="text-xs font-mono text-emerald-400 font-bold">
-                        📋 雲端試算表現有紀錄清單 ({cloudHistoryList.length} 列)
+                        📋 雲端試算表每日彙整清單 ({cloudHistoryList.length} 天)
                       </span>
-                      <button onClick={fetchFromGoogleSheet} className="text-xs text-slate-400 hover:text-white">
+                      <button onClick={() => fetchFromGoogleSheet(false)} className="text-xs text-slate-400 hover:text-white">
                         🔄 重新載入雲端
                       </button>
                     </div>
 
                     {cloudHistoryList.length === 0 ? (
-                      <p className="text-xs text-slate-500 py-3 text-center">試算表尚無資料，請點擊上方按鈕送出第一筆今日紀錄</p>
+                      <p className="text-xs text-slate-500 py-3 text-center">試算表尚無資料，請點擊上方按鈕送出紀錄</p>
                     ) : (
-                      <div className="overflow-x-auto max-h-56 overflow-y-auto border border-slate-800 rounded-lg">
+                      <div className="overflow-x-auto max-h-64 overflow-y-auto border border-slate-800 rounded-lg">
                         <table className="w-full text-left text-xs font-mono">
                           <thead className="bg-slate-950 text-slate-400 sticky top-0">
                             <tr className="border-b border-slate-800">
-                              <th className="py-2 px-2.5">記錄時間</th>
                               <th className="py-2 px-2.5">日期</th>
+                              <th className="py-2 px-2.5">最後更新時間</th>
                               <th className="py-2 px-2.5">空腹體重</th>
                               <th className="py-2 px-2.5">熱量</th>
-                              <th className="py-2 px-2.5">蛋白質 (P)</th>
-                              <th className="py-2 px-2.5">碳水 (C)</th>
-                              <th className="py-2 px-2.5">脂肪 (F)</th>
-                              <th className="py-2 px-2.5">步數</th>
+                              <th className="py-2 px-2.5">蛋白質</th>
+                              <th className="py-2 px-2.5">碳水</th>
+                              <th className="py-2 px-2.5">脂肪</th>
+                              <th className="py-2 px-2.5">操作</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-800/60 bg-slate-950/60">
-                            {cloudHistoryList.map((row, idx) => (
-                              <tr key={idx} className="hover:bg-slate-800/30">
-                                <td className="py-2 px-2.5 text-slate-400">{String(row.timestamp || '').slice(0, 16)}</td>
-                                <td className="py-2 px-2.5 text-slate-200">{row.date}</td>
+                            {[...cloudHistoryList].reverse().map((row, idx) => (
+                              <tr key={row.date || idx} className="hover:bg-slate-800/30">
+                                <td className="py-2 px-2.5 text-white font-bold">{row.date}</td>
+                                <td className="py-2 px-2.5 text-slate-400">{String(row.timestamp || '').slice(5, 16)}</td>
                                 <td className="py-2 px-2.5 text-emerald-400 font-bold">{row.weight} kg</td>
-                                <td className="py-2 px-2.5 text-amber-300">{row.kcal} kcal</td>
+                                <td className="py-2 px-2.5 text-amber-300">{row.kcal}</td>
                                 <td className="py-2 px-2.5 text-emerald-300">{row.protein} g</td>
                                 <td className="py-2 px-2.5 text-cyan-300">{row.carbs} g</td>
                                 <td className="py-2 px-2.5 text-slate-300">{row.fat} g</td>
-                                <td className="py-2 px-2.5 text-slate-400">{row.steps}</td>
+                                <td className="py-2 px-2.5">
+                                  <button
+                                    onClick={() => loadFoodsFromCloudRow(row, false)}
+                                    className="px-2 py-0.5 rounded bg-slate-800 hover:bg-emerald-700 text-emerald-300 hover:text-white text-[11px]"
+                                  >
+                                    📥 載入飲食
+                                  </button>
+                                </td>
                               </tr>
                             ))}
                           </tbody>
@@ -1726,7 +1920,7 @@ ${mdFoodList || '- 尚無紀錄'}
                 {/* 備援：檔案匯出與純文字日報 */}
                 <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
-                    <h3 className="text-base font-bold text-white">📄 本機日報匯出 (.TXT 記事本 / .CSV / .MD)</h3>
+                    <h3 className="text-base font-bold text-white">📄 本機日報匯出 (.TXT / .CSV / .MD)</h3>
                     <div className="flex flex-wrap gap-2">
                       <button onClick={() => downloadFile('txt')} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">
                         下載 .TXT
